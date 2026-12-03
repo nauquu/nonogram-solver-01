@@ -1,4 +1,5 @@
-// Nonogram Solver — contest entry (Zero-Cov Order-CNF + Glucose-style CDCL).
+// Nonogram Solver — contest entry v2 (Zero-Cov Order-CNF + Glucose-style
+// CDCL with direct litVal table, LBD promotion and a seeded escape valve).
 // Budgets are counted in conflicts, never wall-clock time: two runs on the
 // same input produce byte-identical output.
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -433,6 +434,11 @@ import { join } from 'node:path';
         this.rephaseInterval = 2000;
         this.nextRephase = 2000;
         this.conflictCap = Infinity;
+        // --- Turbo additions (doc #4): direct litVal table + escape valve ---
+        this.litValArr = new Int8Array(numVars * 2).fill(-1);
+        this.escapeCount = 0;
+        this.nextEscape = 55000;
+        this.rngState = 0x9E3779B9;
         this.assignedCells = 0;
         this.level0Cells = 0;
         this.elapsedMs = 0;
@@ -440,8 +446,7 @@ import { join } from 'node:path';
       }
 
       litVal(l) {
-        const a = this.assigns[l >> 1];
-        return a === -1 ? -1 : a ^ (l & 1);
+        return this.litValArr[l];
       }
 
       heapUp(i) {
@@ -513,6 +518,8 @@ import { join } from 'node:path';
         const val = (lit & 1) ^ 1;
         if (this.assigns[v] !== -1) return this.assigns[v] === val;
         this.assigns[v] = val;
+        this.litValArr[lit] = 1;
+        this.litValArr[lit ^ 1] = 0;
         this.level[v] = this.decisionLevel;
         this.reason[v] = fromClause;
         this.trail[this.trailLen++] = lit;
@@ -621,6 +628,8 @@ import { join } from 'node:path';
           const v = this.trail[i] >> 1;
           this.savedPhase[v] = this.assigns[v];
           this.assigns[v] = -1;
+          this.litValArr[v << 1] = -1;
+          this.litValArr[(v << 1) | 1] = -1;
           this.reason[v] = -1;
           if (v < this.numCells) this.assignedCells--;
           this.heapInsert(v);
@@ -638,6 +647,14 @@ import { join } from 'node:path';
         let idx = this.trailLen - 1;
 
         while (true) {
+          // Dynamic LBD promotion (doc #4): a learnt clause taking part in
+          // analysis with a smaller current LBD keeps the smaller value.
+          if (confl >= this.origClausesCount && this.clauseLBD[confl] > 2) {
+            const cc = this.clauses[confl];
+            const s = new Set();
+            for (let k = 0; k < cc.length; k++) s.add(this.level[cc[k] >> 1]);
+            if (s.size < this.clauseLBD[confl]) this.clauseLBD[confl] = s.size;
+          }
           const c = this.clauses[confl];
           const start = p === -1 ? 0 : 1;
           for (let k = start; k < c.length; k++) {
@@ -797,7 +814,7 @@ import { join } from 'node:path';
             if (this.conflicts % 2000 === 0 && this.varDecay < 0.95) this.varDecay = Math.min(0.95, this.varDecay + 0.01);
             // Periodic rephasing schedule (doc #3 §4.5)
             if (this.conflicts >= this.nextRephase) {
-              this.phaseMode = (this.phaseMode + 1) % 5;
+              this.phaseMode = (this.phaseMode + 1) % 3;
               this.rephaseInterval += 1000;
               this.nextRephase = this.conflicts + this.rephaseInterval;
             }
@@ -805,6 +822,21 @@ import { join } from 'node:path';
             if (this.trailLen > this.targetTrail) {
               this.targetPhase.set(this.assigns);
               this.targetTrail = this.trailLen;
+            }
+            if (this.conflicts >= this.nextEscape) {
+              // Escape valve: backtrack to 0, perturb VSIDS activities with a
+              // seeded PRNG, keep every learnt clause.
+              this.cancelUntil(0);
+              for (let v = 0; v < this.n; v++) {
+                this.rngState = (this.rngState * 1664525 + 1013904223) >>> 0;
+                this.activity[v] = 0.25 * this.activity[v] + 0.5 * this.varInc * (this.rngState / 4294967296);
+              }
+              for (let i = (this.heapSize >> 1) - 1; i >= 0; i--) this.heapDown(i);
+              this.escapeCount++;
+              this.nextEscape = this.conflicts + 55000 + 20000 * this.escapeCount;
+              this.conflictsSinceRestart = 0;
+              this.restarts++;
+              continue;
             }
             const blocked = this.conflicts > 10000 && this.trailLen > 1.4 * this.trailEMA;
             const forceCap = this.conflictsSinceRestart >= 10000;
@@ -837,8 +869,6 @@ import { join } from 'node:path';
             switch (this.phaseMode) {
               case 0: want = this.targetPhase[nextVar] !== -1 ? this.targetPhase[nextVar] : this.savedPhase[nextVar]; break;
               case 1: want = this.savedPhase[nextVar]; break;
-              case 2: want = 0; break;
-              case 3: want = 1; break;
               default: want = this.targetPhase[nextVar] !== -1 ? 1 - this.targetPhase[nextVar] : this.savedPhase[nextVar];
             }
             const lit = (nextVar << 1) | (want === 1 ? 0 : 1);
