@@ -1,550 +1,922 @@
-// Nonogram solver — my own implementation, written for make.fun's
-// "Build the best nonogram solver, 2 December 2026" bounty.
-// Strategy: exact line solving (forward/backward DP over block placements)
-// propagated to a fixed point, then depth-first search branching on whole
-// line placements. Deterministic: work is budgeted by node count, never by
-// the wall clock; no randomness, no clock reads, no environment reads except
-// the input/output directory overrides the starter uses.
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+// Nonogram Solver — contest entry (Zero-Cov Order-CNF + Glucose-style CDCL).
+// Budgets are counted in conflicts, never wall-clock time: two runs on the
+// same input produce byte-identical output.
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+    /**
+     * =========================================================================
+     * 1. DỮ LIỆU ĐỀ BÀI MẶC ĐỊNH (134 DÒNG GỢI Ý: 65 & 69)
+     * =========================================================================
+     */
+    const DEFAULT_PUZZLE = `65 69
+1 1 4 4 1 2 3 7 3 1 1 1 2 1 1 2 1 1 1
+3 2 6 1 1 1 1 1 3 3 1 1 1 1 1 3
+1 1 1 2 1 1 1 2 9 4 2 3 4 1 2 1
+2 4 1 1 3 3 2 3 2 1 3 2 1 5 1 2
+3 2 1 2 1 3 3 1 1 1 2 1 2 3 3
+4 2 9 2 1 1 1 2 1 1 2 3 1 2 1
+1 1 2 2 1 1 1 2 1 4 1 1 1 1 2 1 1 1 2 2
+5 1 2 1 5 2 1 1 2 1 2 3 2 1 1 1
+1 2 5 2 2 1 2 2 2 9 2 2 2 5 2
+1 5 1 2 1 1 6 2 1 1 3 4 1 3 3 1
+1 1 2 3 3 1 1 1 2 2 1 2 6 1 3 1 1
+3 2 1 1 10 3 2 3 1 1 2 1 1
+2 1 2 3 1 4 4 1 1 1 3 1 2 2 1 3 1
+2 1 3 2 1 2 10 3 1 2 3 1 4 2 1 1 1
+1 1 1 1 3 1 1 3 3 4 1 1 3 2 1 1
+3 1 2 1 3 3 1 1 2 3 1 2 4 3 1 3
+3 1 6 3 2 5 2 1 2 4 1 3 1
+1 7 14 3 6 1 2 2 1 1 2
+1 1 3 3 5 1 1 1 3 7 2 1 2 1 1 1 4 1
+4 1 2 5 1 3 1 5 1 3 4 2 6
+4 1 3 1 1 1 1 3 1 1 3 2 1 4 4
+3 3 1 2 1 1 1 2 1 1 1 2 1 1 3 6 1
+2 1 2 2 1 1 5 11 4 2 1 2 2 3
+3 1 1 1 2 2 1 1 1 3 2 4 1 2 3 1 1
+2 2 7 4 1 2 4 1 1 1 2 1 1 1 1 1 1
+1 6 2 1 1 5 1 2 1 1 2 2 4 1 5 2
+4 3 6 3 3 1 1 2 1 5 1 1 3
+3 1 1 2 1 2 3 1 3 2 1 1 1 1 2 1 3 1 1
+1 1 1 5 2 3 4 2 3 1 1 2 5 2 2 1 1 1 1
+2 3 1 1 1 1 1 3 1 1 1 1 1 1 1 1 1 1
+3 1 1 1 1 3 1 3 3 1 4 1 1 1 1 1 2 3
+1 2 4 5 4 4 4 2 2 1 1 1 2
+1 1 3 4 2 1 1 1 2 2 2 2 5 2 1 1 2 3
+3 1 1 1 1 2 4 2 3 5 2 3 1
+2 3 1 1 3 1 1 1 2 3 1 4 2 4
+1 1 1 4 3 2 3 1 1 1 3 1 2 1 3 2 2
+2 4 2 2 1 1 2 1 1 1 2 1 2
+1 2 1 2 2 2 3 2 1 1 3 1 1 1 3 1
+2 1 6 1 1 1 5 1 2 2 1 2 5 2 4 1
+1 5 1 1 1 3 1 2 3 1 1 1 4 3 3 1 1
+1 1 1 2 6 1 2 2 2 1 1 2 1 1 2 1
+4 1 2 3 3 8 1 1 1 2 1 1 2 1 1 1
+5 1 1 1 1 2 2 2 3 5 1 4 7 1 1
+8 2 1 1 2 2 1 1 2 1 2 4 1 2 4
+2 1 1 2 2 1 2 1 1 8 2 1 2 5
+3 2 4 2 3 1 1 3 1 2 4 1 2 3 1 3
+1 1 4 2 2 1 2 1 3 1 1 1 2 3 1 1
+2 4 1 1 3 1 1 1 2 1 1 3 1 1 4 1 2 1 1 2
+3 1 1 1 2 1 1 2 2 1 3 2 5 1 2 2 1 2
+1 1 1 1 1 1 1 7 3 8 1 2 1 1 2 4 1 1
+2 3 1 3 1 6 4 1 2 3 1 1 2
+1 1 2 1 2 4 1 1 1 1 3 1 1 1 2 2 2
+3 1 6 4 5 2 1 1 2 3 1 2 2 3 1 3
+2 1 4 1 2 1 2 1 1 1 1 2 3 1 2 1 3 3 1
+1 2 2 1 1 1 1 1 5 2 6 2 1 1 1 2
+3 1 1 1 3 1 1 2 2 1 1 1 2 2 1 1 1 2 1 1
+2 1 3 1 1 2 4 1 1 1 6 1 2 2 2 1
+1 1 6 2 3 3 8 3 1 5 1 1 2
+1 1 5 2 2 1 3 3 1 1 2 3 1 1 11
+3 1 2 2 4 2 1 1 1 1 1 2 3 2 1 1 3 1
+1 1 1 1 4 1 1 5 3 1 2 1 4 5 3 2
+1 1 2 1 2 1 1 4 4 1 1 1 2 1 1 4 1 2 4 1
+1 2 4 2 3 3 3 1 2 5 3 1 1 1 1 1 2
+1 1 3 4 2 1 2 4 1 1 3 1 1 1 2 1 1 3 3
+1 3 1 3 1 1 2 1 2 1 1 7 1 1
+1 1 2 2 2 4 5 5 4 4 1 5 3 1 1 1
+1 2 1 1 1 1 2 2 1 5 1 1 2 1 2 1 4
+1 1 3 3 2 1 1 4 2 2 3 3 4 1 1
+1 3 3 2 1 2 2 1 1 1 1 1 2 1 2 3 1 1 2 1
+1 5 1 1 1 1 6 1 1 3 1 2 5 3 4 1 1
+1 3 1 1 2 2 1 3 6 2 1 1 3 1 1 2 2 2 2 1
+2 2 1 1 4 1 2 1 3 1 3 1 5 1 1 1 1 1 1 2
+3 1 1 2 2 2 3 3 1 1 5 2 1 1 2
+1 2 4 1 1 1 4 2 1 1 2 1 1 1 3 6 5 1 1 1 1
+1 3 1 2 1 1 1 1 2 1 1 4 7 1 2 2 1 1 1
+2 1 2 2 5 2 1 1 3 2 1 2 1 1 2 1 1 3
+2 1 1 2 1 1 1 2 5 2 1 1 3 1 1 2 3 1 1 1 1 1
+2 2 3 1 2 1 1 1 4 1 2 1 1 2 3 1 2 4 3
+1 1 1 1 2 1 4 2 1 2 1 4 1 3 1 1 2
+3 1 3 2 3 1 6 2 1 2 1 4 2 1 1 1 4
+4 4 4 5 3 1 1 1 2 1 1 1 3 1 1 1
+2 1 1 1 4 1 2 1 2 3 4 1 3 5 2 2 1 1
+2 1 1 1 7 3 1 1 3 3 1 1 2 1 1 2 2 5 2
+2 6 1 3 1 2 2 2 4 1 2 10 1
+1 1 1 1 2 4 2 2 2 5 1 4 3 2 6
+1 1 1 1 1 4 4 1 4 1 1 1 2 1 1 1 1
+1 4 3 1 3 2 1 1 1 7 2 2 2 1 1 3 4 2
+1 2 1 4 4 1 1 5 2 1 1 2 1 1 1 1 2 3
+1 2 1 3 1 2 1 3 1 1 2 3 4 1 3 1 1 1 1
+1 1 5 1 1 5 1 2 2 1 1 1 2 1 5 2 1 1
+2 4 2 1 9 1 1 2 3 2 1 1 3 1 1 2 1
+1 2 1 1 1 1 1 3 1 1 2 1 2 2 2 2 2 2 2 7 1
+1 2 8 2 2 2 1 3 1 1 1 2 4 3 1 1 1 1
+1 2 1 3 2 1 1 4 2 1 3 2 1 1 3 1 4 3 2
+3 1 1 1 3 3 2 3 5 1 2 4 1 7 1 1 2 1
+1 1 1 1 2 3 3 2 2 3 3 1 1 1 4 5 1 1
+1 3 4 5 1 1 1 1 2 5 1 2 1 1 2 1 2 1
+1 3 2 1 7 2 2 1 2 1 2 3 6 1 5 1 1
+3 4 3 2 3 3 2 2 1 1 2 1 1 2 2 3 1
+1 1 1 4 1 1 1 1 5 4 1 5 1 1 1 1 1 4 1 1 3
+3 2 2 1 2 1 1 1 2 2 1 2 5 2 1 2 2 1 1 3
+3 1 1 1 1 1 1 1 1 4 1 1 1 2 2 1 4 2
+1 3 1 1 1 3 2 2 3 1 1 1 1 3 1 4 2 2 5
+1 3 1 2 3 1 1 1 2 2 4 1 4 1 1 2 4
+1 2 4 4 1 3 4 4 4 4 1 2 1 1
+3 3 1 3 3 1 3 1 6 2 1 3 2 3
+1 1 1 1 1 7 1 1 2 2 1 1 1 1 1 2 1 1 1 1 1 1 1
+2 3 1 1 1 1 1 1 2 1 1 1 1 2 1 3 1 3 2 2 5
+3 1 1 2 2 1 2 1 3 2 1 1 2 1 2 2 2 1 4 1
+2 1 4 1 1 1 1 3 3 1 3 1 4 1 2 1 2
+5 1 1 2 3 4 1 2 3 3 1 1 1 1 1 4 4 1
+1 1 2 6 2 1 1 1 1 1 1 1 7 1 1 1 1 1 2
+2 1 4 1 1 1 1 2 2 1 1 2 2 3 3 1 1 2
+4 1 5 6 1 1 1 2 1 1 1 3 1 1 1 3 5 1
+3 2 3 2 1 1 1 3 1 1 5 1 3 1 1 3 2 1 1
+1 1 2 1 2 4 1 1 3 6 1 1 2 2 1 3 3 2
+1 1 1 3 2 2 2 1 2 2 4 1 1 5 1 4 2 1 1
+1 2 6 4 1 2 2 2 5 3 1 2 1 1 2 2 3 1
+2 2 1 1 1 1 1 3 3 1 2 2 3 2 1 1 1 1 1 1 1
+1 3 1 3 1 1 2 1 1 1 2 2 2 2 2 1 3 1
+2 1 1 4 5 3 1 1 2 2 3 7 7 1
+2 1 1 1 3 1 1 1 3 3 3 1 3 1 2 2
+1 3 2 4 7 1 2 3 1 2 3 1 1 1 2 1 7
+2 1 3 1 1 1 1 2 1 2 1 1 2 3 1 1 1 2 1 1 2 2 1 1
+1 4 3 1 2 1 1 1 2 3 1 3 1 1 2 1 1
+1 2 3 1 2 1 2 2 1 1 1 3 1 2 1 1 1 7
+2 2 2 3 1 1 1 1 2 2 3 1 1 1 1 1
+2 1 4 5 4 2 1 1 1 4 3 7 4 1
+1 2 2 1 4 1 1 1 1 2 1 3 1 1 6 2 3
+1 1 4 2 2 2 2 1 1 1 1 2 2 2 1 2 1 3 2 1 1 1 1
+2 1 1 6 1 1 1 1 1 3 1 2 4 2 1 1
+1 1 1 2 8 1 1 1 1 1 2 2 1 1 3 2 3
+1 2 1 1 2 2 2 1 3 2 1 1 1 1 1 1 1 1 2 1 1
+4 3 3 1 4 3 3 1 2 1 1 3 1 1 1 2`;
 
-const UNKNOWN = 0;
-const FILLED = 1;
-const EMPTY = 2;
+    /**
+     * =========================================================================
+     * 2. PHÂN TÍCH ĐỀ BÀI & TỰ ĐỘNG KIỂM TRA CHIỀU CẮT
+     * =========================================================================
+     */
+    function sumList(list) {
+      let s = 0;
+      for (let i = 0; i < list.length; i++) {
+        const a = list[i];
+        for (let j = 0; j < a.length; j++) s += a[j];
+      }
+      return s;
+    }
 
-type Puzzle = { width: number; height: number; rows: number[][]; cols: number[][] };
+    function fitsLength(list, maxLen) {
+      for (let i = 0; i < list.length; i++) {
+        const a = list[i];
+        if (!a.length) continue;
+        let s = 0;
+        for (let j = 0; j < a.length; j++) s += a[j];
+        if (s + a.length - 1 > maxLen) return false;
+      }
+      return true;
+    }
 
-// ---------------------------------------------------------------- parsing
-function parsePuzzle(text: string): Puzzle {
-  const lines = text.trim().split('\n');
-  const [width, height] = lines[0]!.trim().split(/\s+/).map(Number);
-  const clue = (l: string): number[] =>
-    l.trim() === '0' ? [] : l.trim().split(/\s+/).map(Number);
-  const rows = lines.slice(1, 1 + height!).map(clue);
-  const cols = lines.slice(1 + height!, 1 + height! + width!).map(clue);
-  return { width: width!, height: height!, rows, cols };
-}
-
-// ------------------------------------------------------- exact line solver
-// Scratch buffers, allocated once per puzzle size and reused by every
-// solveLine call (solveLine is synchronous and never re-enters itself).
-class LineScratch {
-  fwd: Uint8Array;
-  bwd: Uint8Array;
-  emptyBefore: Int32Array;
-  filledBefore: Int32Array;
-  canEmpty: Uint8Array;
-  fillMark: Int32Array;
-  constructor(maxLen: number, maxBlocks: number) {
-    this.fwd = new Uint8Array((maxBlocks + 1) * (maxLen + 1));
-    this.bwd = new Uint8Array((maxBlocks + 1) * (maxLen + 2));
-    this.emptyBefore = new Int32Array(maxLen + 1);
-    this.filledBefore = new Int32Array(maxLen + 1);
-    this.canEmpty = new Uint8Array(maxLen);
-    this.fillMark = new Int32Array(maxLen + 1);
-  }
-}
-
-// Solves one line exactly: writes every cell all consistent placements agree
-// on into `line` (in place), answers 'ok' with the number of cells changed,
-// or 'contradiction' when no placement fits the known cells.
-function solveLine(
-  line: Int8Array,
-  L: number,
-  clue: number[],
-  s: LineScratch,
-): { status: 'ok' | 'contradiction'; changed: number } {
-  const k = clue.length;
-  const fwd = s.fwd;
-  const bwd = s.bwd;
-  const eb = s.emptyBefore;
-  const fb = s.filledBefore;
-  const canEmpty = s.canEmpty;
-  const fillMark = s.fillMark;
-  const W1 = L + 1;
-  const W2 = L + 2;
-  // The scratch is shared across calls with different line lengths, so the
-  // flat arrays alias: the DP's boundary cells fwd[j][0] (j >= 1) and
-  // bwd[j][L] (j < k) are never written by the loops below, yet are read,
-  // and a previous call with another width may have left a 1 there. Their
-  // true value is always 0 (no block fits in zero cells), so zero them here.
-  for (let j = 1; j <= k; j++) fwd[j * W1] = 0;
-  for (let j = 0; j < k; j++) bwd[j * W2 + L] = 0;
-  for (let i = 0; i < L; i++) {
-    eb[i + 1] = eb[i] + (line[i] === EMPTY ? 1 : 0);
-    fb[i + 1] = fb[i] + (line[i] === FILLED ? 1 : 0);
-  }
-  // fwd[j * W1 + i]: blocks 0..j-1 fit inside [0, i).
-  for (let i = 0; i <= L; i++) fwd[i] = fb[i] === 0 ? 1 : 0;
-  for (let j = 1; j <= k; j++) {
-    const len = clue[j - 1]!;
-    const base = j * W1;
-    const prev = (j - 1) * W1;
-    for (let i = 1; i <= L; i++) {
-      let ok = line[i - 1] !== FILLED && fwd[base + i - 1] === 1;
-      if (!ok) {
-        const st = i - len;
-        if (st >= 0 && eb[i] - eb[st] === 0) {
-          ok =
-            j === 1
-              ? fb[st] === 0
-              : st >= 1 && line[st - 1] !== FILLED && fwd[prev + st - 1] === 1;
+    function parsePuzzle(raw) {
+      const lines = raw.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+      const numsList = [];
+      for (const line of lines) {
+        if (/^[\d\s,]+$/.test(line)) {
+          const arr = line.split(/[\s,]+/).filter(Boolean).map(Number);
+          if (arr.length) numsList.push(arr);
         }
       }
-      fwd[base + i] = ok ? 1 : 0;
-    }
-  }
-  if (fwd[k * W1 + L] !== 1) return { status: 'contradiction', changed: 0 };
+      if (numsList.length < 3 || numsList[0].length !== 2) {
+        throw new Error('Dòng đầu phải gồm đúng 2 số kích thước (vd: 65 69).');
+      }
+      const A = numsList[0][0], B = numsList[0][1];
+      const clues = numsList.slice(1).map(a => (a.length === 1 && a[0] === 0 ? [] : a));
+      if (clues.length !== A + B) {
+        throw new Error(`Có ${clues.length} dòng gợi ý, cần ${A + B} dòng.`);
+      }
 
-  // bwd[j * W2 + i]: blocks j..k-1 fit inside [i, L).
-  for (let i = 0; i <= L; i++) bwd[k * W2 + i] = fb[L] - fb[i] === 0 ? 1 : 0;
-  for (let j = k - 1; j >= 0; j--) {
-    const len = clue[j]!;
-    const base = j * W2;
-    const next = (j + 1) * W2;
-    for (let i = L - 1; i >= 0; i--) {
-      let ok = line[i] !== FILLED && bwd[base + i + 1] === 1;
-      if (!ok) {
-        const e = i + len;
-        if (e <= L && eb[e] - eb[i] === 0) {
-          ok =
-            j === k - 1
-              ? fb[L] - fb[e] === 0
-              : e < L && line[e] !== FILLED && bwd[next + e + 1] === 1;
+      const fA = clues.slice(0, A), lB = clues.slice(A);
+      const sA1 = sumList(fA), sB1 = sumList(lB);
+      const okA = (sA1 === sB1) && fitsLength(fA, B) && fitsLength(lB, A);
+
+      let okB = false, fB = null, lA = null, sB2 = 0, sA2 = 0;
+      if (A !== B) {
+        fB = clues.slice(0, B); lA = clues.slice(B);
+        sB2 = sumList(fB); sA2 = sumList(lA);
+        okB = (sB2 === sA2) && fitsLength(fB, A) && fitsLength(lA, B);
+      }
+
+      if (okA) {
+        if (A < B) {
+          return {
+            rows: B, cols: A, rowClues: lB, colClues: fA,
+            blackSum: sB1,
+            note: `Khớp tổng ô đen (${sB1} = ${sA1}) • Cắt ${A} cột + ${B} hàng → ${B}×${A}`
+          };
         }
+        return {
+          rows: A, cols: B, rowClues: fA, colClues: lB,
+          blackSum: sA1,
+          note: `Khớp tổng ô đen (${sA1} = ${sB1}) • Cắt ${A} hàng + ${B} cột → ${A}×${B}`
+        };
       }
-      bwd[base + i] = ok ? 1 : 0;
-    }
-  }
-
-  for (let c = 0; c < L; c++) canEmpty[c] = 0;
-  for (let c = 0; c < L; c++) {
-    if (line[c] === FILLED) continue;
-    for (let j = 0; j <= k; j++) {
-      if (fwd[j * W1 + c] === 1 && bwd[j * W2 + c + 1] === 1) {
-        canEmpty[c] = 1;
-        break;
+      if (okB) {
+        return {
+          rows: B, cols: A, rowClues: fB, colClues: lA,
+          blackSum: sB2,
+          note: `Khớp tổng ô đen (${sB2} = ${sA2}) • Cắt ${B} hàng + ${A} cột → ${B}×${A}`
+        };
       }
+      throw new Error(`Tổng ô đen 2 chiều không khớp (Cắt ${A}: ${sA1} vs ${sB1}; Cắt ${B}: ${sB2} vs ${sA2}).`);
     }
-  }
-  for (let c = 0; c <= L; c++) fillMark[c] = 0;
-  for (let j = 0; j < k; j++) {
-    const len = clue[j]!;
-    for (let st = 0; st + len <= L; st++) {
-      if (eb[st + len] - eb[st] !== 0) continue;
-      const left =
-        j === 0
-          ? fb[st] === 0
-          : st >= 1 && line[st - 1] !== FILLED && fwd[j * W1 + st - 1] === 1;
-      if (!left) continue;
-      const e = st + len;
-      const right =
-        j === k - 1
-          ? fb[L] - fb[e] === 0
-          : e < L && line[e] !== FILLED && bwd[(j + 1) * W2 + e + 1] === 1;
-      if (!right) continue;
-      fillMark[st]++;
-      fillMark[e]--;
-    }
-  }
-  let changed = 0;
-  let run = 0;
-  for (let c = 0; c < L; c++) {
-    run += fillMark[c]!;
-    const canFill = run > 0;
-    const canBeEmpty = canEmpty[c] === 1;
-    if (line[c] === UNKNOWN) {
-      if (!canFill && !canBeEmpty) return { status: 'contradiction', changed: 0 };
-      if (!canBeEmpty) {
-        line[c] = FILLED;
-        changed++;
-      } else if (!canFill) {
-        line[c] = EMPTY;
-        changed++;
-      }
-    }
-  }
-  return { status: 'ok', changed };
-}
 
-// ------------------------------------------------------------ propagation
-type PropStatus = 'solved' | 'stuck' | 'contradiction';
+    /**
+     * =========================================================================
+     * 3. MÃ HÓA NONOGRAM -> CNF BẰNG ORDER ENCODING
+     * =========================================================================
+     */
+    function encodeNonogramToCNF(rowClues, colClues) {
+      const R = rowClues.length;
+      const C = colClues.length;
+      let nextVar = R * C + 1; // 1 .. R*C là biến của từng ô trên bảng
+      const clauses = [];
 
-class Solver {
-  p: Puzzle;
-  grid: Int8Array;
-  scratch: LineScratch;
-  lineBuf: Int8Array;
-  changedIdx: Int32Array;
-  changedCount = 0;
-  work = 0; // line solves performed, the deterministic work budget's unit
-  maxWork: number;
-  nodes = 0;
-  maxNodes: number;
+      const cellVar = (r, c) => r * C + c + 1;
+      const newVar = () => nextVar++;
 
-  constructor(p: Puzzle, maxWork: number, maxNodes: number) {
-    this.p = p;
-    this.grid = new Int8Array(p.width * p.height);
-    const maxLen = Math.max(p.width, p.height);
-    let maxBlocks = 0;
-    for (const c of [...p.rows, ...p.cols]) maxBlocks = Math.max(maxBlocks, c.length);
-    this.scratch = new LineScratch(maxLen, maxBlocks);
-    this.lineBuf = new Int8Array(maxLen);
-    this.changedIdx = new Int32Array(maxLen);
-    this.maxWork = maxWork;
-    this.maxNodes = maxNodes;
-  }
+      function encodeLine(vars, rawClues) {
+        const N = vars.length;
+        const clues = rawClues.filter(x => x > 0);
+        const K = clues.length;
 
-  // Extracts line `idx` (row when isRow) into lineBuf, solves it, writes back.
-  // A line with no unknown cell is skipped: nothing can move there, and a
-  // fully known line that breaks its clue is caught by verify() once the
-  // whole grid is full (a trial can only break its own row or column, and
-  // that line is solved, not skipped, while it still has an unknown cell).
-  // Reports the changed cells' positions in `changedIdx` so propagation
-  // re-solves only the crossing lines that actually moved, not every line.
-  solveOne(idx: number, isRow: boolean): { status: 'ok' | 'contradiction'; changed: number } {
-    const { width, height } = this.p;
-    const len = isRow ? width : height;
-    const clue = isRow ? this.p.rows[idx]! : this.p.cols[idx]!;
-    const buf = this.lineBuf;
-    let unknown = 0;
-    if (isRow) {
-      const off = idx * width;
-      for (let i = 0; i < len; i++) {
-        buf[i] = this.grid[off + i]!;
-        if (buf[i] === UNKNOWN) unknown++;
-      }
-    } else {
-      for (let i = 0; i < len; i++) {
-        buf[i] = this.grid[i * width + idx]!;
-        if (buf[i] === UNKNOWN) unknown++;
-      }
-    }
-    if (unknown === 0) return { status: 'ok', changed: 0 };
-    this.work++;
-    const r = solveLine(buf, len, clue, this.scratch);
-    if (r.status === 'contradiction') return r;
-    if (r.changed > 0) {
-      let n = 0;
-      if (isRow) {
-        const off = idx * width;
-        for (let i = 0; i < len; i++) {
-          if (this.grid[off + i] !== buf[i]) {
-            this.changedIdx[n++] = i;
-            this.grid[off + i] = buf[i]!;
+        if (K === 0) {
+          for (let i = 0; i < N; i++) clauses.push([-vars[i]]);
+          return;
+        }
+
+        // Vị trí bắt đầu sớm nhất (est) và muộn nhất (lst) của từng khối
+        const est = new Int32Array(K);
+        const lst = new Int32Array(K);
+        est[0] = 0;
+        for (let k = 1; k < K; k++) est[k] = est[k - 1] + clues[k - 1] + 1;
+        lst[K - 1] = N - clues[K - 1];
+        for (let k = K - 2; k >= 0; k--) lst[k] = lst[k + 1] - clues[k] - 1;
+
+        if (est[0] > lst[0]) {
+          clauses.push([]); // Vô nghiệm ngay lập tức
+          return;
+        }
+
+        // o[k][p - est[k]] = TRUE <=> "khối k bắt đầu tại vị trí <= p"
+        const oVars = new Array(K);
+        for (let k = 0; k < K; k++) {
+          const len = lst[k] - est[k];
+          const arr = new Int32Array(len);
+          for (let j = 0; j < len; j++) arr[j] = newVar();
+          oVars[k] = arr;
+        }
+
+        const FALSE = 0;
+        const TRUE = 1e9;
+        const getO = (k, p) => {
+          if (p < est[k]) return FALSE;
+          if (p >= lst[k]) return TRUE;
+          return oVars[k][p - est[k]];
+        };
+
+        // (1) Đơn điệu: o[k][p] => o[k][p+1]
+        for (let k = 0; k < K; k++) {
+          const arr = oVars[k];
+          for (let j = 0; j + 1 < arr.length; j++) {
+            clauses.push([-arr[j], arr[j + 1]]);
           }
         }
-      } else {
-        for (let i = 0; i < len; i++) {
-          if (this.grid[i * width + idx] !== buf[i]) {
-            this.changedIdx[n++] = i;
-            this.grid[i * width + idx] = buf[i]!;
+
+        // (2) Ngăn cách ít nhất 1 ô trắng giữa khối k và k+1
+        for (let k = 0; k + 1 < K; k++) {
+          const gap = clues[k] + 1;
+          for (let p = est[k + 1]; p < lst[k + 1]; p++) {
+            clauses.push([-getO(k + 1, p), getO(k, p - gap)]);
           }
         }
-      }
-      this.changedCount = n;
-    }
-    return r;
-  }
 
-  // Whether a full grid satisfies every clue.
-  verify(): boolean {
-    const { width, height } = this.p;
-    for (let y = 0; y < height; y++) {
-      const off = y * width;
-      let run = 0;
-      let bi = 0;
-      const clue = this.p.rows[y]!;
-      for (let x = 0; x <= width; x++) {
-        const filled = x < width && this.grid[off + x] === FILLED;
-        if (filled) run++;
-        else if (run > 0) {
-          if (bi >= clue.length || clue[bi] !== run) return false;
-          bi++;
-          run = 0;
-        }
-      }
-      if (bi !== clue.length) return false;
-    }
-    for (let x = 0; x < width; x++) {
-      let run = 0;
-      let bi = 0;
-      const clue = this.p.cols[x]!;
-      for (let y = 0; y <= height; y++) {
-        const filled = y < height && this.grid[y * width + x] === FILLED;
-        if (filled) run++;
-        else if (run > 0) {
-          if (bi >= clue.length || clue[bi] !== run) return false;
-          bi++;
-          run = 0;
-        }
-      }
-      if (bi !== clue.length) return false;
-    }
-    return true;
-  }
+        // (3) Rang buoc phu mau cho tung o i - Zero-Cov:
+        // trang (cover => den): moi khoi k: x + -a_k + b_k
+        // den (den => duoc phu): chuoi don dieu b_{m-1} <= a_{m-1} <= ... <= b_0 <= a_0,
+        // "co khoi phu" <=> a_0=1 va b_{m-1}=0 va khong co chuyen tiep b_t=1 -> a_{t+1}=0.
+        for (let i = 0; i < N; i++) {
+          const x = vars[i];
+          let alwaysCovered = false;
+          const chain = [];
 
-  propagate(seedRow = -1, seedCol = -1): PropStatus {
-    const { width, height } = this.p;
-    // Dirty queues: plain arrays (total enqueues can exceed width+height:
-    // a line is re-queued every time a crossing line changes it).
-    const rowDirty = new Uint8Array(height);
-    const colDirty = new Uint8Array(width);
-    const rowQ: number[] = [];
-    const colQ: number[] = [];
-    let rqHead = 0;
-    let cqHead = 0;
-    if (seedRow >= 0 || seedCol >= 0) {
-      // A trial: only the changed cell's row and column can move.
-      if (seedRow >= 0) {
-        rowQ.push(seedRow);
-        rowDirty[seedRow] = 1;
-      }
-      if (seedCol >= 0) {
-        colQ.push(seedCol);
-        colDirty[seedCol] = 1;
-      }
-    } else {
-      for (let y = 0; y < height; y++) {
-        rowQ.push(y);
-        rowDirty[y] = 1;
-      }
-      for (let x = 0; x < width; x++) {
-        colQ.push(x);
-        colDirty[x] = 1;
-      }
-    }
-    while (rqHead < rowQ.length || cqHead < colQ.length) {
-      while (rqHead < rowQ.length) {
-        const y = rowQ[rqHead++]!;
-        rowDirty[y] = 0;
-        const r = this.solveOne(y, true);
-        if (r.status === 'contradiction') return 'contradiction';
-        if (this.work > this.maxWork) return 'stuck'; // checked per line: one
-        // propagate call must never run far past the budget before noticing.
-        if (r.changed > 0) {
-          for (let k = 0; k < this.changedCount; k++) {
-            const x = this.changedIdx[k]!;
-            if (!colDirty[x]) {
-              colDirty[x] = 1;
-              colQ.push(x);
+          for (let k = 0; k < K; k++) {
+            if (i < est[k] || i > lst[k] + clues[k] - 1) continue;
+            const a = getO(k, i);
+            const b = getO(k, i - clues[k]);
+            chain.push([a, b]);
+
+            if (a === TRUE && b === FALSE) alwaysCovered = true;
+            if (a === FALSE || b === TRUE) continue;
+
+            if (a === TRUE) clauses.push([x, b]);
+            else if (b === FALSE) clauses.push([x, -a]);
+            else clauses.push([x, -a, b]);
+          }
+
+          if (alwaysCovered) { clauses.push([x]); continue; }
+          if (chain.length === 0) { clauses.push([-x]); continue; }
+
+          const a0 = chain[0][0];
+          if (a0 === FALSE) { clauses.push([-x]); continue; }
+          if (a0 !== TRUE) clauses.push([-x, a0]);
+
+          const bm = chain[chain.length - 1][1];
+          if (bm === TRUE) { clauses.push([-x]); continue; }
+          if (bm !== FALSE) clauses.push([-x, -bm]);
+
+          for (let t = 0; t + 1 < chain.length; t++) {
+            const bt = chain[t][1];
+            const an = chain[t + 1][0];
+            if (an === TRUE || bt === FALSE) continue;
+            if (bt === TRUE) {
+              if (an === FALSE) clauses.push([-x]);
+              else clauses.push([-x, an]);
+            } else if (an === FALSE) {
+              clauses.push([-x, -bt]);
+            } else {
+              clauses.push([-x, -bt, an]);
             }
           }
         }
       }
-      while (cqHead < colQ.length) {
-        const x = colQ[cqHead++]!;
-        colDirty[x] = 0;
-        const r = this.solveOne(x, false);
-        if (r.status === 'contradiction') return 'contradiction';
-        if (this.work > this.maxWork) return 'stuck';
-        if (r.changed > 0) {
-          for (let k = 0; k < this.changedCount; k++) {
-            const y = this.changedIdx[k]!;
-            if (!rowDirty[y]) {
-              rowDirty[y] = 1;
-              rowQ.push(y);
+
+      for (let r = 0; r < R; r++) {
+        const rowVars = new Int32Array(C);
+        for (let c = 0; c < C; c++) rowVars[c] = cellVar(r, c);
+        encodeLine(rowVars, rowClues[r]);
+      }
+      for (let c = 0; c < C; c++) {
+        const colVars = new Int32Array(R);
+        for (let r = 0; r < R; r++) colVars[r] = cellVar(r, c);
+        encodeLine(colVars, colClues[c]);
+      }
+
+      return { numVars: nextVar - 1, clauses };
+    }
+
+    /**
+     * =========================================================================
+     * 4. BỘ GIẢI CDCL SAT THUẦN JS (CHUẨN MINISAT + TIME-SLICING)
+     * - 2-Watched Literals Unit Propagation
+     * - 1-UIP Conflict Analysis & Clause Learning
+     * - VSIDS Max-Heap + Activity Decay (varInc /= 0.95)
+     * - Phase Saving & Luby Restarts (luby(i) * 100)
+     * =========================================================================
+     */
+    function luby(i) {
+      let size = 1, seq = 0;
+      while (size < i + 1) { seq++; size = 2 * size + 1; }
+      while (size - 1 !== i) {
+        size = (size - 1) >> 1;
+        seq--;
+        i = i % size;
+      }
+      return 1 << seq;
+    }
+
+    class CDCLSolver {
+      constructor(numVars, numCells, logFn) {
+        this.n = numVars;
+        this.numCells = numCells;
+        this.logFn = logFn;
+        this.ok = true;
+        this.status = 'READY'; // READY | RUNNING | SAT | UNSAT | TIMEOUT
+
+        this.assigns = new Int8Array(numVars).fill(-1);
+        this.savedPhase = new Int8Array(numVars).fill(0);
+        this.level = new Int32Array(numVars);
+        this.reason = new Int32Array(numVars).fill(-1);
+
+        this.trail = new Int32Array(numVars);
+        this.trailLen = 0;
+        this.trailLim = new Int32Array(numVars + 1);
+        this.decisionLevel = 0;
+        this.qhead = 0;
+
+        this.clauses = [];
+        this.origClausesCount = 0;
+        this.learntCount = 0;
+        this.watches = Array.from({ length: numVars * 2 }, () => []);
+
+        // VSIDS Max-Heap
+        this.activity = new Float64Array(numVars);
+        this.varInc = 1.0;
+        this.heap = new Int32Array(numVars);
+        this.heapPos = new Int32Array(numVars);
+        this.heapSize = numVars;
+        for (let v = 0; v < numVars; v++) {
+          this.heap[v] = v;
+          this.heapPos[v] = v;
+        }
+
+        this.seen = new Uint8Array(numVars);
+        this.conflicts = 0;
+        this.restarts = 0;
+        this.conflictsSinceRestart = 0;
+        this.restartLimit = 100;
+        this.learntLimit = 30000;
+        // --- Glucose-style state (doc #3, tier 3) ---
+        this.clauseLBD = [];
+        this.lastLBD = 0;
+        this.fastEMA = 0;
+        this.slowEMA = 0;
+        this.trailEMA = 0;
+        this.wantRestart = false;
+        this.forcedRestarts = 0;
+        this.reduceCount = 0;
+        this.varDecay = 0.80;
+        this.targetPhase = new Int8Array(numVars).fill(-1);
+        this.targetTrail = 0;
+        this.phaseMode = 0; // 0 target, 1 saved, 2 all-0, 3 all-1, 4 inverted target
+        this.rephaseInterval = 2000;
+        this.nextRephase = 2000;
+        this.conflictCap = Infinity;
+        this.assignedCells = 0;
+        this.level0Cells = 0;
+        this.elapsedMs = 0;
+        this.initPropDone = false;
+      }
+
+      litVal(l) {
+        const a = this.assigns[l >> 1];
+        return a === -1 ? -1 : a ^ (l & 1);
+      }
+
+      heapUp(i) {
+        const v = this.heap[i];
+        const act = this.activity[v];
+        while (i > 0) {
+          const p = (i - 1) >> 1;
+          const pv = this.heap[p];
+          if (act <= this.activity[pv]) break;
+          this.heap[i] = pv;
+          this.heapPos[pv] = i;
+          i = p;
+        }
+        this.heap[i] = v;
+        this.heapPos[v] = i;
+      }
+
+      heapDown(i) {
+        const v = this.heap[i];
+        const act = this.activity[v];
+        const half = this.heapSize >> 1;
+        while (i < half) {
+          let c = (i << 1) + 1;
+          if (c + 1 < this.heapSize && this.activity[this.heap[c + 1]] > this.activity[this.heap[c]]) {
+            c++;
+          }
+          const cv = this.heap[c];
+          if (act >= this.activity[cv]) break;
+          this.heap[i] = cv;
+          this.heapPos[cv] = i;
+          i = c;
+        }
+        this.heap[i] = v;
+        this.heapPos[v] = i;
+      }
+
+      heapPop() {
+        const top = this.heap[0];
+        this.heapPos[top] = -1;
+        this.heapSize--;
+        if (this.heapSize > 0) {
+          const last = this.heap[this.heapSize];
+          this.heap[0] = last;
+          this.heapPos[last] = 0;
+          this.heapDown(0);
+        }
+        return top;
+      }
+
+      heapInsert(v) {
+        if (this.heapPos[v] !== -1) return;
+        const i = this.heapSize++;
+        this.heap[i] = v;
+        this.heapPos[v] = i;
+        this.heapUp(i);
+      }
+
+      bumpVar(v) {
+        this.activity[v] += this.varInc;
+        if (this.activity[v] > 1e100) {
+          for (let i = 0; i < this.n; i++) this.activity[i] *= 1e-100;
+          this.varInc *= 1e-100;
+        }
+        if (this.heapPos[v] !== -1) this.heapUp(this.heapPos[v]);
+      }
+
+      enqueue(lit, fromClause) {
+        const v = lit >> 1;
+        const val = (lit & 1) ^ 1;
+        if (this.assigns[v] !== -1) return this.assigns[v] === val;
+        this.assigns[v] = val;
+        this.level[v] = this.decisionLevel;
+        this.reason[v] = fromClause;
+        this.trail[this.trailLen++] = lit;
+        if (v < this.numCells) {
+          this.assignedCells++;
+          if (this.decisionLevel === 0) this.level0Cells++;
+        }
+        return true;
+      }
+
+      addClause(rawLits) {
+        if (!this.ok) return false;
+        const lits = [];
+        for (let i = 0; i < rawLits.length; i++) {
+          const x = rawLits[i];
+          const l = x > 0 ? (x - 1) << 1 : ((-x - 1) << 1) | 1;
+          const val = this.litVal(l);
+          if (val === 1) return true;
+          if (val === -1) lits.push(l);
+        }
+        lits.sort((a, b) => a - b);
+        let u = 0;
+        for (let i = 0; i < lits.length; i++) {
+          if (u > 0 && lits[i] === (lits[u - 1] ^ 1)) return true;
+          if (u === 0 || lits[i] !== lits[u - 1]) lits[u++] = lits[i];
+        }
+        lits.length = u;
+
+        if (u === 0) { this.ok = false; return false; }
+        if (u === 1) {
+          if (!this.enqueue(lits[0], -1)) { this.ok = false; return false; }
+          return true;
+        }
+        const ci = this.clauses.length;
+        const c = Int32Array.from(lits);
+        this.clauses.push(c);
+        this.clauseLBD.push(1e9);
+        this.watches[c[0]].push(ci, c[1]);
+        this.watches[c[1]].push(ci, c[0]);
+        return true;
+      }
+
+      propagate() {
+        const clauses = this.clauses;
+        const watches = this.watches;
+        while (this.qhead < this.trailLen) {
+          const p = this.trail[this.qhead++];
+          const falseLit = p ^ 1;
+          const ws = watches[falseLit];
+          let j = 0;
+          let confl = -1;
+
+          for (let i = 0; i < ws.length; i += 2) {
+            const blocker = ws[i + 1];
+            if (this.litVal(blocker) === 1) {
+              ws[j++] = ws[i];
+              ws[j++] = blocker;
+              continue;
+            }
+            const ci = ws[i];
+            const c = clauses[ci];
+            if (c[0] === falseLit) { const t = c[0]; c[0] = c[1]; c[1] = t; }
+            const first = c[0];
+
+            if (this.litVal(first) === 1) {
+              ws[j++] = ci;
+              ws[j++] = first;
+              continue;
+            }
+
+            let found = false;
+            for (let k = 2; k < c.length; k++) {
+              if (this.litVal(c[k]) !== 0) {
+                const nl = c[k];
+                c[k] = c[1];
+                c[1] = nl;
+                watches[nl].push(ci, first);
+                found = true;
+                break;
+              }
+            }
+            if (found) continue;
+
+            ws[j++] = ci;
+            ws[j++] = first;
+            if (this.litVal(first) === 0) {
+              confl = ci;
+              this.qhead = this.trailLen;
+              i += 2;
+              while (i < ws.length) { ws[j++] = ws[i++]; }
+              break;
+            } else {
+              this.enqueue(first, ci);
             }
           }
+          ws.length = j;
+          if (confl !== -1) return confl;
         }
+        return -1;
       }
-    }
-    for (let i = 0; i < this.grid.length; i++) {
-      if (this.grid[i] === UNKNOWN) return 'stuck';
-    }
-    return this.verify() ? 'solved' : 'contradiction';
-  }
 
-  unknownCount(): number {
-    let n = 0;
-    for (let i = 0; i < this.grid.length; i++) if (this.grid[i] === UNKNOWN) n++;
-    return n;
-  }
+      cancelUntil(lvl) {
+        if (this.decisionLevel <= lvl) return;
+        const limit = this.trailLim[lvl];
+        for (let i = this.trailLen - 1; i >= limit; i--) {
+          const v = this.trail[i] >> 1;
+          this.savedPhase[v] = this.assigns[v];
+          this.assigns[v] = -1;
+          this.reason[v] = -1;
+          if (v < this.numCells) this.assignedCells--;
+          this.heapInsert(v);
+        }
+        this.trailLen = limit;
+        this.qhead = limit;
+        this.decisionLevel = lvl;
+      }
 
-  // One trial: the grid with `cell` set to `value`, propagated from that
-  // cell's row and column alone. The solver's own grid is left untouched.
-  trial(
-    cell: number,
-    value: number,
-  ): { status: PropStatus; grid: Int8Array } {
-    const { width } = this.p;
-    const saved = this.grid;
-    const g = saved.slice();
-    g[cell] = value;
-    this.grid = g;
-    const status = this.propagate(Math.floor(cell / width), cell % width);
-    const out = this.grid;
-    this.grid = saved;
-    return { status, grid: out };
-  }
+      analyze(confl) {
+        const learnt = [-1];
+        const seenVars = [];
+        let pathC = 0;
+        let p = -1;
+        let idx = this.trailLen - 1;
 
-  // Probing: line solving to a fixed point, then unknown cells tried
-  // both ways. A value that contradicts proves the other one (and carries
-  // that trial's whole propagated grid with it); where both trials agree on
-  // a cell, that cell is forced. Repeats until a full pass moves nothing,
-  // or the pass/cell caps are hit: probing is the strongest tool here, and
-  // also the most expensive, so both caps are work budgets, never clocks.
-  probe(maxPasses = 1000000000, maxCellsPerPass = 1000000000): PropStatus {
-    let r = this.propagate();
-    if (r !== 'stuck' || this.work > this.maxWork) return r;
-    for (let pass = 0; pass < maxPasses; pass++) {
-      let moved = false;
-      let tried = 0;
-      for (let cell = 0; cell < this.grid.length; cell++) {
-        if (this.grid[cell] !== UNKNOWN) continue;
-        if (tried >= maxCellsPerPass) break;
-        tried++;
-        const a = this.trial(cell, FILLED);
-        if (a.status === 'solved') {
-          this.grid.set(a.grid);
-          return 'solved';
+        while (true) {
+          const c = this.clauses[confl];
+          const start = p === -1 ? 0 : 1;
+          for (let k = start; k < c.length; k++) {
+            const q = c[k];
+            const v = q >> 1;
+            if (!this.seen[v] && this.level[v] > 0) {
+              this.bumpVar(v);
+              this.seen[v] = 1;
+              seenVars.push(v);
+              if (this.level[v] >= this.decisionLevel) pathC++;
+              else learnt.push(q);
+            }
+          }
+          while (!this.seen[this.trail[idx] >> 1]) idx--;
+          p = this.trail[idx--];
+          confl = this.reason[p >> 1];
+          this.seen[p >> 1] = 0;
+          pathC--;
+          if (pathC === 0) break;
         }
-        const b = this.trial(cell, EMPTY);
-        if (this.work > this.maxWork) return 'stuck';
-        if (a.status === 'solved' && b.status === 'contradiction') {
-          this.grid.set(a.grid);
-          return 'solved';
-        }
-        if (b.status === 'solved' && a.status === 'contradiction') {
-          this.grid.set(b.grid);
-          return 'solved';
-        }
-        if (a.status === 'contradiction' && b.status === 'contradiction') {
-          return 'contradiction';
-        }
-        let changed = false;
-        if (a.status === 'contradiction') {
-          this.grid.set(b.grid);
-          changed = true;
-        } else if (b.status === 'contradiction') {
-          this.grid.set(a.grid);
-          changed = true;
+
+        learnt[0] = p ^ 1;
+        { const s = new Set(); for (let i = 0; i < learnt.length; i++) s.add(this.level[learnt[i] >> 1]); this.lastLBD = s.size; }
+        for (let i = 0; i < seenVars.length; i++) this.seen[seenVars[i]] = 0;
+
+        this.learntCount++;
+        let btLevel = 0;
+        if (learnt.length > 1) {
+          let maxIdx = 1;
+          btLevel = this.level[learnt[1] >> 1];
+          for (let i = 2; i < learnt.length; i++) {
+            const lv = this.level[learnt[i] >> 1];
+            if (lv > btLevel) { btLevel = lv; maxIdx = i; }
+          }
+          const tmp = learnt[1];
+          learnt[1] = learnt[maxIdx];
+          learnt[maxIdx] = tmp;
+
+          const ci = this.clauses.length;
+          const c = Int32Array.from(learnt);
+          this.clauses.push(c);
+          this.clauseLBD.push(this.lastLBD);
+          this.watches[c[0]].push(ci, c[1]);
+          this.watches[c[1]].push(ci, c[0]);
+
+          this.cancelUntil(btLevel);
+          this.enqueue(learnt[0], ci);
         } else {
-          for (let i = 0; i < this.grid.length; i++) {
-            if (
-              this.grid[i] === UNKNOWN &&
-              a.grid[i] !== UNKNOWN &&
-              a.grid[i] === b.grid[i]
-            ) {
-              this.grid[i] = a.grid[i];
-              changed = true;
-            }
-          }
-          if (changed) {
-            r = this.propagate();
-            if (r !== 'stuck') return r;
+          this.cancelUntil(0);
+          this.enqueue(learnt[0], -1);
+        }
+      }
+
+      isReasonClause(ci) {
+        const c = this.clauses[ci];
+        for (let k = 0; k < c.length; k++) {
+          if (this.reason[c[k] >> 1] === ci) return true;
+        }
+        return false;
+      }
+
+      reduceDB() {
+        // Tiered reduceDB (doc #3 §4.6): protect LBD<=2, len<=3, reason clauses;
+        // delete 50% of garbage tier (LBD>5) first, dip into middle tier (LBD 3..5)
+        // only until 35% of candidates are freed.
+        const garbage = [], middle = [];
+        for (let ci = this.origClausesCount; ci < this.clauses.length; ci++) {
+          const c = this.clauses[ci];
+          if (!c || c.length <= 3) continue;
+          const lbd = this.clauseLBD[ci];
+          if (lbd <= 2 || this.isReasonClause(ci)) continue;
+          (lbd > 5 ? garbage : middle).push(ci);
+        }
+        const totalCand = garbage.length + middle.length;
+        if (totalCand < 2) return;
+        const worst = (a, b) => (this.clauseLBD[b] - this.clauseLBD[a]) || (this.clauses[b].length - this.clauses[a].length);
+        garbage.sort(worst);
+        middle.sort(worst);
+        const kill = new Set(garbage.slice(0, garbage.length >> 1));
+        const need = Math.ceil(totalCand * 0.35);
+        if (kill.size < need) {
+          for (const ci of middle) { if (kill.size >= need) break; kill.add(ci); }
+        }
+        if (kill.size === 0) return;
+        const remap = new Int32Array(this.clauses.length);
+        const nc = [];
+        const nlbd = [];
+        for (let ci = 0; ci < this.clauses.length; ci++) {
+          if (kill.has(ci)) { remap[ci] = -1; continue; }
+          remap[ci] = nc.length;
+          nc.push(this.clauses[ci]);
+          nlbd.push(this.clauseLBD[ci]);
+        }
+        this.clauses = nc;
+        this.clauseLBD = nlbd;
+        this.reduceCount++;
+        for (let v = 0; v < this.n; v++) {
+          const r = this.reason[v];
+          if (r >= 0) this.reason[v] = remap[r];
+        }
+        this.watches = Array.from({ length: this.n * 2 }, () => []);
+        for (let ci = 0; ci < nc.length; ci++) {
+          const c = nc[ci];
+          if (c.length >= 2) {
+            this.watches[c[0]].push(ci, c[1]);
+            this.watches[c[1]].push(ci, c[0]);
           }
         }
-        if (changed) moved = true;
+        this.learntCount -= kill.size;
       }
-      if (!moved) break;
-    }
-    return 'stuck';
-  }
-}
 
-// ------------------------------------------------------------------- search
-function branchCell(s: Solver): number {
-  const { width, height } = s.p;
-  let best = -1;
-  let bestCount = Number.MAX_SAFE_INTEGER;
-  for (let y = 0; y < height; y++) {
-    let n = 0;
-    let first = -1;
-    const off = y * width;
-    for (let x = 0; x < width; x++) {
-      if (s.grid[off + x] === UNKNOWN) {
-        n++;
-        if (first < 0) first = off + x;
+      /**
+       * Chạy CDCL theo lát cắt thời gian (budgetMs) để không treo trình duyệt
+       */
+      stepBudget(budgetMs = 16, timeLimitMs = 60000) {
+        if (this.status === 'SAT' || this.status === 'UNSAT' || this.status === 'TIMEOUT') {
+          return this.status;
+        }
+        if (!this.ok) {
+          this.status = 'UNSAT';
+          return 'UNSAT';
+        }
+
+        this.status = 'RUNNING';
+
+        if (!this.initPropDone) {
+          this.initPropDone = true;
+          this.origClausesCount = this.clauses.length;
+          if (this.propagate() !== -1) {
+            this.status = 'UNSAT';
+            this.logFn('Mâu thuẫn ngay tại tầng 0 → UNSAT.');
+            return 'UNSAT';
+          }
+          this.logFn(`Lan truyền tầng 0: chốt cứng ${this.level0Cells.toLocaleString('en-US')} / ${this.numCells.toLocaleString('en-US')} ô.`);
+        }
+
+        let iter = 0;
+        while (true) {
+          const confl = this.propagate();
+          if (confl !== -1) {
+            this.conflicts++;
+            this.conflictsSinceRestart++;
+            if (this.decisionLevel === 0) {
+              this.status = 'UNSAT';
+              this.logFn(`Phát hiện UNSAT sau ${this.conflicts.toLocaleString('en-US')} xung đột.`);
+              return 'UNSAT';
+            }
+            const tlBefore = this.trailLen;
+            this.analyze(confl);
+            // Glucose LBD-EMA + restart trigger (doc #3 §4.4)
+            this.fastEMA += (this.lastLBD - this.fastEMA) / 32;
+            this.slowEMA += (this.lastLBD - this.slowEMA) / 4096;
+            this.trailEMA += (tlBefore - this.trailEMA) / 50;
+            if (this.conflictsSinceRestart >= 50 && this.fastEMA * 0.8 > this.slowEMA) this.wantRestart = true;
+            // Dynamic VSIDS decay 0.80 -> 0.95 (doc #3 §4.2)
+            this.varInc /= this.varDecay;
+            if (this.conflicts % 2000 === 0 && this.varDecay < 0.95) this.varDecay = Math.min(0.95, this.varDecay + 0.01);
+            // Periodic rephasing schedule (doc #3 §4.5)
+            if (this.conflicts >= this.nextRephase) {
+              this.phaseMode = (this.phaseMode + 1) % 5;
+              this.rephaseInterval += 1000;
+              this.nextRephase = this.conflicts + this.rephaseInterval;
+            }
+          } else {
+            if (this.trailLen > this.targetTrail) {
+              this.targetPhase.set(this.assigns);
+              this.targetTrail = this.trailLen;
+            }
+            const blocked = this.conflicts > 10000 && this.trailLen > 1.4 * this.trailEMA;
+            const forceCap = this.conflictsSinceRestart >= 10000;
+            if ((this.wantRestart && !blocked) || forceCap) {
+              if (forceCap && !this.wantRestart) this.forcedRestarts++;
+              this.wantRestart = false;
+              this.cancelUntil(0);
+              if (this.clauses.length - this.origClausesCount > this.learntLimit) {
+                this.reduceDB();
+                this.learntLimit = Math.min(80000, (this.learntLimit * 1.1) | 0);
+              }
+              this.conflictsSinceRestart = 0;
+              this.restarts++;
+              continue;
+            }
+
+            let nextVar = -1;
+            while (this.heapSize > 0) {
+              const v = this.heapPop();
+              if (this.assigns[v] === -1) { nextVar = v; break; }
+            }
+            if (nextVar === -1) {
+              this.status = 'SAT';
+              return 'SAT';
+            }
+
+            this.trailLim[this.decisionLevel] = this.trailLen;
+            this.decisionLevel++;
+            let want;
+            switch (this.phaseMode) {
+              case 0: want = this.targetPhase[nextVar] !== -1 ? this.targetPhase[nextVar] : this.savedPhase[nextVar]; break;
+              case 1: want = this.savedPhase[nextVar]; break;
+              case 2: want = 0; break;
+              case 3: want = 1; break;
+              default: want = this.targetPhase[nextVar] !== -1 ? 1 - this.targetPhase[nextVar] : this.savedPhase[nextVar];
+            }
+            const lit = (nextVar << 1) | (want === 1 ? 0 : 1);
+            this.enqueue(lit, -1);
+          }
+
+          if ((++iter & 63) === 0) {
+            if (this.conflicts >= this.conflictCap) {
+              this.status = 'BUDGET';
+              return 'BUDGET';
+            }
+          }
+        }
       }
     }
-    if (n > 0 && n < bestCount) {
-      bestCount = n;
-      best = first;
-      if (n === 1) return best;
-    }
-  }
-  for (let x = 0; x < width; x++) {
-    let n = 0;
-    let first = -1;
-    for (let y = 0; y < height; y++) {
-      if (s.grid[y * width + x] === UNKNOWN) {
-        n++;
-        if (first < 0) first = y * width + x;
+
+    /**
+     * =========================================================================
+     * 5. KIỂM CHỨNG NGHIỆM, ĐIỀU KHIỂN GIAO DIỆN & VẼ CANVAS
+     * =========================================================================
+     */
+    function verifySolution(cfg, assigns) {
+      const R = cfg.rows, C = cfg.cols;
+      for (let r = 0; r < R; r++) {
+        const cl = cfg.rowClues[r];
+        let ci = 0, run = 0;
+        for (let c = 0; c < C; c++) {
+          if (assigns[r * C + c] === 1) run++;
+          else if (run > 0) {
+            if (ci >= cl.length || cl[ci++] !== run) return false;
+            run = 0;
+          }
+        }
+        if (run > 0 && (ci >= cl.length || cl[ci++] !== run)) return false;
+        if (ci !== cl.length) return false;
       }
-    }
-    if (n > 0 && n < bestCount) {
-      bestCount = n;
-      best = first;
-      if (n === 1) return best;
-    }
-  }
-  return best;
-}
-
-function search(s: Solver, depth: number): Int8Array | null {
-  s.nodes++;
-  if (s.nodes > s.maxNodes || s.work > s.maxWork) return null;
-  const status = s.probe();
-  if (status === 'solved') return s.grid;
-  if (status === 'contradiction') return null;
-  const cell = branchCell(s);
-  if (cell < 0) return null;
-  for (const value of [FILLED, EMPTY]) {
-    const saved = s.grid.slice();
-    s.grid[cell] = value;
-    const r = search(s, depth + 1);
-    if (r !== null) return r;
-    s.grid = saved;
-    // Work and node counts are NOT restored: they budget the whole search,
-    // so a failed branch spends budget it never gets back.
-    if (s.nodes > s.maxNodes || s.work > s.maxWork) return null;
-  }
-  return null;
-}
-
-// --------------------------------------------------------------------- main
-function solvePuzzle(p: Puzzle, debug: boolean): Int8Array {
-  // Work budgets, in deterministic work units (line solves), never the clock.
-  // The practice set shows the small and mid puzzles settle for well under
-  // 100k work, while the 60-70 ones do not settle even for millions, so the
-  // budget caps the burn on those: a set that always finishes inside the
-  // wall beats one that gambles it on a single hard puzzle.
-  const cells = p.width * p.height;
-  const maxWork = 80000 + 8 * cells; // line solves
-  const maxNodes = 100000; // search nodes
-  const s = new Solver(p, maxWork, maxNodes);
-  const solved = search(s);
-  if (debug) {
-    process.stderr.write(
-      `puzzle ${p.width}x${p.height}: solved=${solved !== null} nodes=${s.nodes} work=${s.work} unknown=${s.unknownCount()}\n`,
-    );
-  }
-  if (solved !== null) return solved;
-  // Unfinished: answer with the propagated grid, unknowns as empty. It is a
-  // well-formed grid either way, so the instance stays answered.
-  return s.grid;
-}
-
-function main(): void {
-  const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
-  const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
-  const debug = process.env.NONO_DEBUG === '1';
-  for (const id of readdirSync(I).sort()) {
-    const text = readFileSync(join(I, id, 'puzzle.txt'), 'utf8');
-    const p = parsePuzzle(text);
-    const grid = solvePuzzle(p, debug);
-    const out: string[] = [];
-    for (let y = 0; y < p.height; y++) {
-      let row = '';
-      for (let x = 0; x < p.width; x++) {
-        row += grid[y * p.width + x] === FILLED ? '#' : '.';
+      for (let c = 0; c < C; c++) {
+        const cl = cfg.colClues[c];
+        let ci = 0, run = 0;
+        for (let r = 0; r < R; r++) {
+          if (assigns[r * C + c] === 1) run++;
+          else if (run > 0) {
+            if (ci >= cl.length || cl[ci++] !== run) return false;
+            run = 0;
+          }
+        }
+        if (run > 0 && (ci >= cl.length || cl[ci++] !== run)) return false;
+        if (ci !== cl.length) return false;
       }
-      out.push(row);
+      return true;
     }
-    mkdirSync(join(O, id), { recursive: true });
-    writeFileSync(join(O, id, 'solution.txt'), out.join('\n') + '\n');
-  }
-}
 
-main();
+
+
+// ============================ CONTEST DRIVER ============================
+const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
+const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+const GLOBAL_CAP = 70000; // total conflict budget across the whole set
+let usedGlobal = 0;
+for (const id of readdirSync(I).sort()) {
+  const pz = join(I, id, 'puzzle.txt');
+  if (!existsSync(pz)) continue;
+  const cfg = parsePuzzle(readFileSync(pz, 'utf8'));
+  const enc = encodeNonogramToCNF(cfg.rowClues, cfg.colClues);
+  const solver = new CDCLSolver(enc.numVars, cfg.rows * cfg.cols, () => {});
+  for (const c of enc.clauses) solver.addClause(c);
+  const big = Math.max(cfg.rows, cfg.cols) >= 60;
+  const remain = Math.max(0, GLOBAL_CAP - usedGlobal);
+  solver.conflictCap = Math.min(big ? 30000 : 15000, remain);
+  let status = 'RUNNING';
+  while (status === 'RUNNING') status = solver.stepBudget(1e9, 1e12);
+  usedGlobal += solver.conflicts;
+  const lines = [];
+  for (let r = 0; r < cfg.rows; r++) {
+    let row = '';
+    for (let c = 0; c < cfg.cols; c++) row += (status === 'SAT' && solver.assigns[r * cfg.cols + c] === 1) ? '#' : '.';
+    lines.push(row);
+  }
+  mkdirSync(join(O, id), { recursive: true });
+  writeFileSync(join(O, id, 'solution.txt'), lines.join('\n') + '\n');
+}
